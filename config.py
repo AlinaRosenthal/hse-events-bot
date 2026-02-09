@@ -7,7 +7,7 @@ class Config:
     BOT_TOKEN = os.getenv("BOT_TOKEN")
     # Ссылка должна заканчиваться на /export?format=csv&gid=0
     GOOGLE_SHEET_URL = os.getenv("GOOGLE_SHEET_URL")
-    ADMIN_IDS = [int(i.strip()) for i in os.getenv("ADMIN_IDS", "").split(",") if i.strip()]
+    ADMIN_IDS = [1314135905,719150312, 1398637462, 1111565092, 958583683]
 
     @classmethod
     def is_admin(cls, user_id: int):
