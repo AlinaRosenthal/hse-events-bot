@@ -97,6 +97,24 @@ def get_interests_filter_keyboard(selected: List[str] = None):
     kb.append([InlineKeyboardButton(text="✅ Готово", callback_data="interests_done")])
     return InlineKeyboardMarkup(inline_keyboard=kb)
 
+
+def get_reminder_offer_keyboard(event_id: str):
+    """Предложение поставить напоминание"""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Да, напомни", callback_data=f"rem_y:{event_id}")],
+        [InlineKeyboardButton(text="❌ Нет, спасибо", callback_data=f"rem_n:{event_id}")]
+    ])
+
+
+def get_reminder_time_keyboard(event_id: str):
+    """Выбор времени за сколько напомнить"""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⏳ За 30 минут", callback_data=f"time:{event_id}:30")],
+        [InlineKeyboardButton(text="⏳ За 1 час", callback_data=f"time:{event_id}:60")],
+        [InlineKeyboardButton(text="⏳ За 3 часа", callback_data=f"time:{event_id}:180")],
+        [InlineKeyboardButton(text="← Отмена", callback_data=f"rem_n:{event_id}")]
+    ])
+
 # --- Карточка ---
 def get_event_card_keyboard(event_id: str, info_url: str = None, reg_url: str = None, is_fav: bool = False):
     star = "❤️ В избранном" if is_fav else "🤍 В избранное"

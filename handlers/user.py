@@ -8,6 +8,7 @@ from database import Database
 from google_sheets import GoogleSheetsClient
 from config import Config
 from handlers.admin import notify_admins_about_questionnaire
+import datetime
 
 router = Router()
 db = Database()
@@ -119,16 +120,33 @@ async def finish_survey(message: Message, state: FSMContext, q5_text: str):
     await state.update_data(q5=q5_text)
     data = await state.get_data()
 
-    # Сохраняем в локальную БД для Визарда
+    # 1. Сохраняем анкету в базу как обычно
     db.save_questionnaire(message.chat.id, data)
 
-    await message.answer(
-        "Принято! Наш 'умный алгоритм' уже ищет идеальные ивенты под твой запрос. 🧙‍♂️\n"
-        "Подожди пару минут, ответ придет прямо сюда.",
-        reply_markup=get_main_menu()
-    )
+    # 2. Определяем текущее время (МСК = UTC + 3)
+    # Если сервер уже в Москве, можно просто datetime.datetime.now()
+    now = datetime.datetime.utcnow() + datetime.timedelta(hours=3)
+    current_hour = now.hour
 
-    # Уведомляем админов
+    # 3. Проверяем интервал с 20:00 до 10:00
+    if current_hour >= 20 or current_hour < 10:
+        # Ночной режим
+        await message.answer(
+            "Принято! ⚙️ <b>Мои нейросети спят</b>, поэтому я подберу тебе ивенты утром с 10:00 до 20:00. "
+            "Как только всё будет готово, я пришлю ответ в этот чат! 🌙",
+            reply_markup=get_main_menu(),
+            parse_mode="HTML"
+        )
+    else:
+        # Дневной режим
+        await message.answer(
+            "Принято! ⚙️ <b>Система анализирует твои ответы.</b>\n"
+            "Это займет около минуты, ответ придет прямо сюда.",
+            reply_markup=get_main_menu(),
+            parse_mode="HTML"
+        )
+
+    # 4. Уведомляем админов (Визардов) — анкету вы всё равно получите сразу
     await notify_admins_about_questionnaire(message.chat.id, data, message.bot)
     await state.clear()
 
@@ -265,24 +283,48 @@ async def handle_favorite(callback: CallbackQuery):
     event_id = callback.data.split(":")[1]
     user_id = callback.from_user.id
 
-    # Получаем заголовок и дату из текста сообщения для сохранения
-    lines = callback.message.text.split('\n')
-    title = lines[0]
-    date_info = lines[2] if len(lines) > 2 else ""
+    # Парсим текст сообщения, чтобы достать данные
+    text = callback.message.text
+    lines = text.split('\n')
+
+    title = lines[0]  # Первая строка — Название
+
+    # Ищем строку с датой и временем
+    date_str = ""
+    time_str = ""
+    for line in lines:
+        if "Когда:" in line:
+            # Извлекаем "09.02.2026 | 19:00"
+            clean_line = line.replace("📅 Когда:", "").strip()
+            if "|" in clean_line:
+                parts = clean_line.split("|")
+                date_str = parts[0].strip()
+                time_str = parts[1].strip()
+            break
 
     if db.is_favorite(user_id, event_id):
         db.remove_favorite(user_id, event_id)
         await callback.answer("❌ Удалено из избранного")
     else:
-        db.add_favorite(user_id, event_id, title, date_info)
-        await callback.answer("❤️ Сохранено в избранное")
+        # ПЕРЕДАЕМ 5 АРГУМЕНТОВ: id, event_id, title, date, time
+        db.add_favorite(user_id, event_id, title, date_str, time_str)
+        await callback.answer("❤️ Сохранено!")
 
-    # Обновляем кнопку на карточке (берем URL-ы из существующей клавиатуры)
+        # Предлагаем поставить напоминание
+        await callback.message.answer(
+            f"Я рад, что тебе понравилось мероприятие <b>«{title}»</b>! \n\n"
+            f"Хочешь, я напомню тебе о нём незадолго до начала?",
+            parse_mode="HTML",
+            reply_markup=get_reminder_offer_keyboard(event_id)
+        )
+
+    # Обновляем кнопки на самой карточке
     reg_url, info_url = None, None
-    for row in callback.message.reply_markup.inline_keyboard:
-        for btn in row:
-            if "Подробнее" in btn.text: info_url = btn.url
-            if "Регистрация" in btn.text: reg_url = btn.url
+    if callback.message.reply_markup:
+        for row in callback.message.reply_markup.inline_keyboard:
+            for btn in row:
+                if "Подробнее" in btn.text: info_url = btn.url
+                if "Регистрация" in btn.text: reg_url = btn.url
 
     await callback.message.edit_reply_markup(
         reply_markup=get_event_card_keyboard(
@@ -307,3 +349,31 @@ async def show_favorites(message: Message):
             parse_mode="HTML",
             reply_markup=get_event_card_keyboard(f_id, is_fav=True)
         )
+
+
+@router.callback_query(F.data.startswith("rem_y:"))
+async def reminder_yes(callback: CallbackQuery):
+    event_id = callback.data.split(":")[1]
+    await callback.message.edit_text(
+        "Отлично! За сколько времени до начала мне тебе написать?",
+        reply_markup=get_reminder_time_keyboard(event_id)
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("time:"))
+async def save_reminder_time(callback: CallbackQuery):
+    _, event_id, offset = callback.data.split(":")
+    offset_minutes = int(offset)
+
+    # Сохраняем выбор в БД
+    db.set_reminder_offset(callback.from_user.id, event_id, offset_minutes)
+
+    # Текст для пользователя в зависимости от выбора
+    time_text = {30: "30 минут", 60: "1 час", 180: "3 часа"}.get(offset_minutes)
+
+    await callback.message.edit_text(
+        f"✅ <b>Напоминание установлено!</b>\nЯ напишу тебе за {time_text} до начала мероприятия.",
+        parse_mode="HTML"
+    )
+    await callback.answer()

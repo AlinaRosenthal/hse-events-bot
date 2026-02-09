@@ -9,7 +9,7 @@ class Database:
         self._create_tables()
 
     def _create_tables(self):
-        # Избранное
+        # Обычные команды создания (они не трогают старые данные)
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS favorites (
                 user_id INTEGER,
@@ -21,35 +21,27 @@ class Database:
                 PRIMARY KEY (user_id, event_id)
             )
         """)
+        self.conn.execute("CREATE TABLE IF NOT EXISTS questionnaires (user_id INTEGER PRIMARY KEY, answers TEXT, status TEXT DEFAULT 'pending', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        self.conn.execute("CREATE TABLE IF NOT EXISTS wizard_sessions (user_id INTEGER PRIMARY KEY, wizard_id INTEGER, started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
 
-        # Анкеты пользователей (ожидающие ответа визарда)
-        self.conn.execute("""
-            CREATE TABLE IF NOT EXISTS questionnaires (
-                user_id INTEGER PRIMARY KEY,
-                answers TEXT,
-                status TEXT DEFAULT 'pending',  -- pending, answered, cancelled
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-
-        # Сессии визардов (кто с кем работает)
-        self.conn.execute("""
-            CREATE TABLE IF NOT EXISTS wizard_sessions (
-                user_id INTEGER PRIMARY KEY,
-                wizard_id INTEGER,
-                started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-
-        self.conn.commit()
+        # === ПОЧИНКА БЕЗ УДАЛЕНИЯ ===
+        # Пытаемся добавить колонку wants_reminder.
+        # Если она уже есть, sqlite выдаст ошибку, которую мы просто проигнорируем.
+        try:
+            self.conn.execute("ALTER TABLE favorites ADD COLUMN wants_reminder INTEGER DEFAULT 0")
+            self.conn.commit()
+            print("🔧 База данных успешно обновлена: добавлена колонка для напоминаний.")
+        except sqlite3.OperationalError:
+            # Если колонка уже есть, ничего не делаем
+            pass
 
     # ============ Избранное ============
-    def add_favorite(self, user_id: int, event_id: str, title: str, date: str, description: str = ""):
+    def add_favorite(self, user_id: int, event_id: str, title: str, date_str: str, time_str: str):
         self.conn.execute(
             """INSERT OR REPLACE INTO favorites 
             (user_id, event_id, event_title, event_date, event_description) 
             VALUES (?, ?, ?, ?, ?)""",
-            (user_id, event_id, title, date, description)
+            (user_id, event_id, title, f"{date_str} {time_str}", "")
         )
         self.conn.commit()
 
@@ -127,3 +119,16 @@ class Database:
             (user_id,)
         )
         self.conn.commit()
+
+    def set_reminder_offset(self, user_id: int, event_id: str, offset: int):
+        self.conn.execute(
+            "UPDATE favorites SET wants_reminder = ? WHERE user_id = ? AND event_id = ?",
+            (offset, user_id, event_id)
+        )
+        self.conn.commit()
+
+    # Метод для поиска тех, кому пора слать напоминание
+    def get_pending_reminders(self):
+        return self.conn.execute(
+            "SELECT user_id, event_id, event_title, event_date, wants_reminder FROM favorites WHERE wants_reminder > 0"
+        ).fetchall()
