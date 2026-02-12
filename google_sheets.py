@@ -11,13 +11,25 @@ class GoogleSheetsClient:
 
     def get_events(self) -> List[Event]:
         try:
-            res = requests.get(self.url, timeout=30); res.encoding = 'utf-8'
-            df = pd.read_csv(StringIO(res.text)); df.columns = [str(c).strip() for c in df.columns]
+            res = requests.get(self.url, timeout=30);
+            res.encoding = 'utf-8'
+            df = pd.read_csv(StringIO(res.text));
+            df.columns = [str(c).strip() for c in df.columns]
             events = []
             for idx, row in df.iterrows():
                 if pd.isna(row.get("Название")): continue
-                # В твоей новой базе столбец называется "Интересы"
+
                 ints = str(row.get("Интересы", "")).lower().replace(';', ',').split(',')
+
+                # Улучшенная очистка ссылок
+                def get_clean_link(val):
+                    if pd.isna(val): return ""
+                    v = str(val).strip()
+                    # Если в ячейке прочерк, "nan", "нет" или просто текст без http — считаем пустой
+                    if v.lower() in ['nan', '-', '—', 'нет', 'none', 'tba'] or not v.startswith('http'):
+                        return ""
+                    return v
+
                 events.append(Event(
                     id=str(idx),
                     title=str(row.get("Название", "")).strip(),
@@ -29,11 +41,12 @@ class GoogleSheetsClient:
                     format=str(row.get("Формат_мероприятия", "")).strip(),
                     description=str(row.get("Описание", "")).strip(),
                     registration_required="регистрац" in str(row.get("Доступность", "")).lower(),
-                    link=str(row.get("Ссылка", "")).strip(),
-                    reg_link=str(row.get("Ссылка_регистрации", "")).strip()
+                    link=get_clean_link(row.get("Ссылка")),
+                    reg_link=get_clean_link(row.get("Ссылка_регистрации"))
                 ))
             return events
-        except Exception: return []
+        except Exception:
+            return []
 
     def filter_events(self, events: List[Event], f: dict) -> List[Event]:
         res = events
