@@ -1,5 +1,6 @@
 import datetime
 import re
+import random
 from aiogram import Router, F, types
 from aiogram.types import Message, CallbackQuery
 from aiogram.filters import Command, StateFilter
@@ -253,11 +254,15 @@ async def apply_filters_logic(c: CallbackQuery, state: FSMContext, db: Database)
     if not filtered:
         await c.message.answer("😔 Ничего не нашлось. Попробуй другие фильтры!", reply_markup=get_main_menu())
     else:
+        random.shuffle(filtered)
         await c.message.answer(f"✅ Найдено: {len(filtered)}")
         for e in filtered[:5]:
             is_fav = db.is_favorite(c.from_user.id, e.id)
-            await c.message.answer(e.to_card(), parse_mode="HTML",
-                                   reply_markup=get_event_card_keyboard(e.id, e.link, e.reg_link, is_fav))
+            await c.message.answer(
+                e.to_card(),
+                parse_mode="HTML",
+                reply_markup=get_event_card_keyboard(e.id, e.link, e.reg_link, is_fav)
+            )
     await state.clear();
     await c.answer()
 
@@ -271,15 +276,19 @@ async def fav_toggle(c: CallbackQuery, db: Database):
 
     # Берем HTML текст, чтобы ссылки были кликабельными
     full_text_html = c.message.html_text
-    title = c.message.text.split('\n')[0]
+    plain_text = c.message.text
+    title = plain_text.split('\n')[0]
 
     # Извлекаем "чистую" дату для планировщика (убираем HTML теги)
     raw_dt = ""
-    for line in c.message.text.split('\n'):
+    for line in plain_text.split('\n'):
         if "Когда:" in line:
-            raw_dt = line.replace("📅 Когда:", "").replace("|", "").replace("⏰", "").strip()
-            raw_dt = " ".join(raw_dt.split());
+            # Убираем всё лишнее, оставляя только "17.02.2026 12:00"
+            clean_line = line.replace("📅", "").replace("Когда:", "").replace("|", " ").replace("⏰", "").strip()
+            raw_dt = " ".join(clean_line.split())
             break
+
+    print(f"--- DEBUG: Извлеченная дата: '{raw_dt}' ---")
 
     if db.is_favorite(uid, eid):
         db.remove_favorite(uid, eid)
